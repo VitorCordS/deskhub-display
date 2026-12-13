@@ -2530,10 +2530,13 @@ void cycleNextView(unsigned long now) {
 
 void handlePing() {
   sendCorsHeaders();
-  String json = String("{\"ok\":true,\"device\":\"deskhub-esp\",\"version\":\"2.8.0\",\"res\":\"160x128\",\"ip\":\"") +
+  String json = String("{\"ok\":true,\"device\":\"deskhub-esp\",\"version\":\"2.8.2\",\"res\":\"160x128\",\"ip\":\"") +
     WiFi.localIP().toString() +
     "\",\"ssid\":\"" + WiFi.SSID() +
-    "\",\"screen\":\"" + screenNameStr(currentScreen) +
+    "\",\"rssi\":" + String(WiFi.RSSI()) +
+    ",\"uptime\":" + String(millis() / 1000) +
+    ",\"reconnects\":" + String(dhWifiReconnectCount) +
+    ",\"screen\":\"" + screenNameStr(currentScreen) +
     "\",\"view\":\"" + viewNameStr(viewOverride) + "\"}";
   server.send(200, "application/json", json);
 }
@@ -3199,9 +3202,22 @@ void loop() {
     return;
   }
 
-  if (dhWifiPortalActive) return;
+  if (dhWifiPortalActive) {
+    if (dhWifiShouldAutoRetryFromPortal(WIFI_FALLBACKS, WIFI_FALLBACK_COUNT)) {
+      bootFrameDrawn = false;
+      if (dhWifiConnectSavedOrFallback(WIFI_FALLBACKS, WIFI_FALLBACK_COUNT, bootUiProgressBridge, MDNS_HOSTNAME, 1)) {
+        dhWifiStopPortal();
+        syncNtpClock();
+        fetchWeatherNow();
+        enterClockScreen();
+      } else {
+        renderWifiPortalScreen();
+      }
+    }
+    return;
+  }
 
-  if (WiFi.status() != WL_CONNECTED) {
+  if (dhWifiNeedsHardReconnect()) {
     if (connectWiFi()) {
       enterClockScreen();
     }
