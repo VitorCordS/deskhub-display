@@ -221,6 +221,15 @@ enum ViewOverride {
   VIEW_POMODORO
 };
 
+struct MiniGearState {
+  bool btOn = false;
+  bool prevBtOn = false;
+  bool hasPrevBt = false;
+  String btName = "Fone BT";
+  int btBat = -1;
+  bool micMuted = false;
+};
+
 TrackState track;
 DiscordState discord;
 GameState game;
@@ -228,6 +237,7 @@ VolumeHudState volHud;
 PomodoroState pomo;
 NotifyState notify;
 SysStatsState sysStats;
+MiniGearState gear;
 ActiveScreen currentScreen = SCR_CLOCK;
 ViewOverride viewOverride = VIEW_AUTO;
 unsigned long lastViewChangeMs = 0;
@@ -247,6 +257,7 @@ bool needSysRedraw     = false;
 bool needNotifyDraw    = false;
 bool needPomoRedraw    = false;
 bool needVolumeDraw    = false;
+bool needGearBadgeDraw = false;
 
 // Cache incremental (zero flicker) para Monitor PC e Discord Wave
 int lastSysCpu = -1;
@@ -1153,6 +1164,7 @@ uint16_t colorForApp(const String& app) {
   if (app == "steam")    return COL_STEAM;
   if (app == "game")     return COL_STEAM;
   if (app == "whatsapp") return COL_WHATSAPP;
+  if (app == "bt")       return 0x1DDF;
   if (app == "pc")       return COL_CYAN;
   return COL_TEXT;
 }
@@ -1177,6 +1189,12 @@ void drawAppLogo(const String& app, int16_t cx, int16_t cy, int16_t r = 6) {
     tft.drawPixel(cx - 2, cy, COL_STEAM);
     tft.drawPixel(cx + 2, cy - 1, COL_STEAM);
     tft.drawPixel(cx + 3, cy + 1, COL_STEAM);
+  } else if (app == "bt") {
+    tft.fillCircle(cx, cy, r, 0x1DDF);
+    tft.drawCircle(cx, cy, r - 2, COL_TEXT);
+    tft.fillRect(cx - r + 1, cy + 1, (r - 1) * 2, r - 1, 0x1DDF);
+    tft.fillRect(cx - (r - 2), cy - 1, 2, 4, COL_TEXT);
+    tft.fillRect(cx + (r - 3), cy - 1, 2, 4, COL_TEXT);
   } else if (app == "whatsapp") {
     tft.fillCircle(cx, cy, r, COL_WHATSAPP);
     tft.drawCircle(cx, cy, r - 2, COL_TEXT);
@@ -1788,7 +1806,43 @@ void drawWeatherIcon(int16_t x, int16_t y, int code, bool isDay) {
   }
 }
 
-// Faixa do meio (y = 35..63): "THU 10  |  [ícone] 21°C"
+// Mini icone Fone Bluetooth (9x8 px) + Mic Mute (7x8 px) no canto direito da barra de clima (x=136..159, y=38..62)
+void drawMiniBtHeadphoneIcon(int16_t x, int16_t y, uint16_t col) {
+  tft.drawFastHLine(x + 2, y,     5, col);
+  tft.drawPixel(x + 1, y + 1, col); tft.drawPixel(x + 7, y + 1, col);
+  tft.drawFastVLine(x + 1, y + 2, 3, col);
+  tft.drawFastVLine(x + 7, y + 2, 3, col);
+  tft.fillRect(x,     y + 4, 2, 4, col);
+  tft.fillRect(x + 7, y + 4, 2, 4, col);
+}
+
+void drawMiniClockBtBadge() {
+  // Limpa apenas a zona do badge a direita do clima (x=139..159, y=37..62)
+  tft.fillRect(139, 37, 21, 25, COL_BG);
+  if (gear.btOn) {
+    uint16_t col = (gear.btBat >= 0 && gear.btBat <= 20) ? COL_ACCENT : 0x1DDF;
+    drawMiniBtHeadphoneIcon(145, 39, col);
+    tft.setTextSize(1);
+    tft.setTextColor(col, COL_BG);
+    if (gear.btBat >= 0) {
+      String b = (gear.btBat >= 100) ? String("100") : (String(gear.btBat) + "%");
+      tft.setCursor(141, 50);
+      tft.print(b);
+    } else {
+      tft.setCursor(144, 50);
+      tft.print("BT");
+    }
+  } else if (gear.micMuted) {
+    tft.fillRoundRect(141, 42, 17, 13, 3, 0x5800);
+    tft.drawRoundRect(141, 42, 17, 13, 3, COL_ACCENT);
+    tft.setTextSize(1);
+    tft.setTextColor(COL_TEXT, 0x5800);
+    tft.setCursor(144, 45);
+    tft.print("M!");
+  }
+}
+
+// Faixa do meio (y = 35..63): "THU 10 | [ícone] 21°C [BT]"
 void drawDateAndWeatherBar() {
   weatherDirty = false;
   tft.fillRect(0, 35, SCREEN_W, 29, COL_BG);
@@ -1808,33 +1862,35 @@ void drawDateAndWeatherBar() {
 
   tft.setTextSize(2);
   tft.setTextColor(COL_MUTED, COL_BG);
-  tft.setCursor(5, 43);
+  tft.setCursor(3, 43);
   tft.print(wdayStr);
 
   tft.setTextColor(COL_TEXT, COL_BG);
-  tft.setCursor(45, 43);
+  tft.setCursor(41, 43);
   tft.print(dayStr);
 
   // Divisória vertical sutil
-  tft.drawFastVLine(75, 40, 20, COL_FRAME);
+  tft.drawFastVLine(68, 40, 20, COL_FRAME);
 
-  // Direita: ícone do tempo + temperatura
-  drawWeatherIcon(81, 37, weather.weatherCode, weather.isDay);
+  // Direita: ícone do tempo + temperatura compacta para abrir espaco ao mini icone BT!
+  drawWeatherIcon(71, 37, weather.weatherCode, weather.isDay);
 
   String tempStr = weather.hasWeather ? String((int)roundf(weather.tempC)) : "--";
-  int16_t tempX = 110;
+  int16_t tempX = 98;
   int16_t tempY = 43;
   tft.setTextSize(2);
   tft.setTextColor(COL_TEXT, COL_BG);
   tft.setCursor(tempX, tempY);
   tft.print(tempStr);
 
-  int16_t degX = tempX + tempStr.length() * 12 + 3;
+  int16_t degX = tempX + tempStr.length() * 12 + 2;
   int16_t degY = tempY + 3;
   tft.drawCircle(degX, degY, 2, COL_TEXT);
 
   tft.setCursor(degX + 4, tempY);
   tft.print("C");
+
+  drawMiniClockBtBadge();
 }
 
 void drawClockDigits(bool forceRedraw) {
@@ -2530,15 +2586,53 @@ void cycleNextView(unsigned long now) {
 
 void handlePing() {
   sendCorsHeaders();
-  String json = String("{\"ok\":true,\"device\":\"deskhub-esp\",\"version\":\"2.8.2\",\"res\":\"160x128\",\"ip\":\"") +
+  String json = String("{\"ok\":true,\"device\":\"deskhub-esp\",\"version\":\"2.9.0\",\"res\":\"160x128\",\"ip\":\"") +
     WiFi.localIP().toString() +
     "\",\"ssid\":\"" + WiFi.SSID() +
     "\",\"rssi\":" + String(WiFi.RSSI()) +
     ",\"uptime\":" + String(millis() / 1000) +
     ",\"reconnects\":" + String(dhWifiReconnectCount) +
+    ",\"btOn\":" + (gear.btOn ? "true" : "false") +
+    ",\"btBat\":" + String(gear.btBat) +
+    ",\"micMuted\":" + (gear.micMuted ? "true" : "false") +
     ",\"screen\":\"" + screenNameStr(currentScreen) +
     "\",\"view\":\"" + viewNameStr(viewOverride) + "\"}";
   server.send(200, "application/json", json);
+}
+
+void handleGear() {
+  sendCorsHeaders();
+  if (!server.hasArg("plain")) { server.send(400, "application/json", "{}"); return; }
+  JsonDocument doc;
+  if (deserializeJson(doc, server.arg("plain"))) { server.send(400, "application/json", "{}"); return; }
+  bool newBt  = doc["btOn"] | false;
+  int  newBat = doc["btBat"] | -1;
+  bool newMic = doc["micMuted"] | false;
+  bool changed = (newBt != gear.btOn) || (newBat != gear.btBat) || (newMic != gear.micMuted);
+
+  gear.btOn     = newBt;
+  gear.btName   = String(doc["btName"] | "Fone BT");
+  gear.btBat    = newBat;
+  gear.micMuted = newMic;
+
+  if (gear.hasPrevBt && (gear.btOn != gear.prevBtOn)) {
+    notify.app = "bt";
+    notify.appName = gear.btOn ? "Bluetooth" : "BT Off";
+    notify.title = gear.btName;
+    if (gear.btOn) {
+      notify.body = (gear.btBat >= 0) ? ("Conectado • " + String(gear.btBat) + "%") : String("Fone conectado!");
+    } else {
+      notify.body = "Fone desconectado";
+    }
+    notify.durationMs = 3000;
+    notify.startedMs = millis();
+    notify.active = true;
+    needNotifyDraw = true;
+  }
+  gear.prevBtOn = gear.btOn;
+  gear.hasPrevBt = true;
+  if (changed) needGearBadgeDraw = true;
+  server.send(200, "application/json", "{\"ok\":true}");
 }
 
 void handleVolume() {
@@ -3120,6 +3214,8 @@ void registerAllHttpRoutes() {
   server.on("/activity", HTTP_OPTIONS, handleOptions);
   server.on("/sysstats", HTTP_POST, handleSysStats);
   server.on("/sysstats", HTTP_OPTIONS, handleOptions);
+  server.on("/gear", HTTP_POST, handleGear);
+  server.on("/gear", HTTP_OPTIONS, handleOptions);
   server.on("/view", HTTP_POST, handleViewCommand);
   server.on("/view", HTTP_GET, handleViewCommand);
   server.on("/view", HTTP_OPTIONS, handleOptions);
@@ -3389,10 +3485,11 @@ void loop() {
     return;
   }
 
-  // ---- Tela de Descanso (Relógio + Dia EN + Clima + Gato) ----
+  // ---- Tela de Descanso (Relógio + Dia EN + Clima + Gato + Mini Icone BT) ----
   if (currentScreen == SCR_CLOCK) {
     drawClockDigits(false);
     if (weatherDirty) drawDateAndWeatherBar();
+    else if (needGearBadgeDraw) { needGearBadgeDraw = false; drawMiniClockBtBadge(); }
     updateCatAnimation();
 
     unsigned long interval = weather.hasWeather ? WEATHER_REFRESH_MS : WEATHER_RETRY_MS;
