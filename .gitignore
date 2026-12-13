@@ -23,7 +23,3 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
-
-# Configuracoes locais / chaves API
-**/config.json
-config.json
