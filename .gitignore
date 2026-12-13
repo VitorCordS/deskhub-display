@@ -1,0 +1,29 @@
+# Credenciais Wi-Fi pessoais (NUNCA subir para o GitHub!)
+esp8266-firmware/ytm_esp_display/secrets.h
+**/secrets.h
+
+# Ferramentas portáteis, builds e cache
+.tools/
+.pio/
+build/
+*.bin
+*.elf
+*.hex
+*.o
+*.d
+
+# Extensão empacotada
+*.xpi
+*.zip
+web-ext-artifacts/
+
+# Sistema e editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Configuracoes locais / chaves API
+**/config.json
+config.json
